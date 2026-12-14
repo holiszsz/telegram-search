@@ -2,6 +2,15 @@
 
 ## Current phase
 
+IssueOps #88 — The optional embedding monitor groups related failures, keeps
+the five-minute cadence and reminds once per day for unchanged conditions.
+A restart alone cannot confirm recovery. See [operations](docs/OPERATIONS.md#mac-mini-embedding-网关告警巡检).
+The monitor requires the embedding-enabled runtime described there. No app or
+database image changes are included. The first scheduled production check on
+2026-12-14 saw a positive catch-up write and acknowledged a single recovery.
+Offline checks passed (35 Python tests, plist syntax, 353 Vitest tests, 14
+typecheck tasks and lint). Follow-up on gateway admission is tracked separately.
+
 IssueOps #28 is live on the production Mac mini: Telegram Search remains on the
 existing Tailscale Serve root `:443`, while its app and database host ports are
 loopback-only and MinIO has no host-published ports. The implementation is ready

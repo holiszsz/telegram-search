@@ -2,11 +2,20 @@
 
 ## Current phase
 
-IssueOps #88 — The optional embedding monitor groups related failures, keeps
+IssueOps #88, phase 2 — The optional scheduled worker now backs off on a
+pre-forward HTTP 503 with `gateway_recovery_state_unknown`, then rechecks
+the account settings and pending rows. Authentication and model failures
+still pause the worker. Gateway admission rules are unchanged.
+Keep the worker disabled on this branch until the realtime storage path
+preserves vector model labels. See [operations](docs/OPERATIONS.md#隔离解除后的补算).
+The public tree passed 368 tests, 14 typecheck tasks, lint and the server build.
+The isolation and recovery sequence was exercised with a simulated gateway.
+
+IssueOps #88, phase 1 — The optional embedding monitor groups related failures, keeps
 the five-minute cadence and reminds once per day for unchanged conditions.
 A restart alone cannot confirm recovery. See [operations](docs/OPERATIONS.md#mac-mini-embedding-网关告警巡检).
-The monitor requires the embedding-enabled runtime described there. No app or
-database image changes are included. The first scheduled production check on
+The monitor requires the embedding-enabled runtime described there. That phase included no app or
+database image changes. The first scheduled production check on
 2026-12-14 saw a positive catch-up write and acknowledged a single recovery.
 Offline checks passed (35 Python tests, plist syntax, 353 Vitest tests, 14
 typecheck tasks and lint). Follow-up on gateway admission is tracked separately.

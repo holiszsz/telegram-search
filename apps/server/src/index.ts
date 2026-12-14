@@ -8,7 +8,7 @@ import figlet from 'figlet'
 import { initLogger, LoggerFormat, setGlobalHookPostLog, useLogger } from '@guiiai/logg'
 import { createBotRegistry, setBotRegistryInstance } from '@tg-search/bot'
 import { parseEnvFlags, parseEnvToConfig } from '@tg-search/common'
-import { models } from '@tg-search/core'
+import { models, startEmbeddingCatchUp } from '@tg-search/core'
 import { emitOtelLog } from '@tg-search/observability'
 import { registerOtel } from '@tg-search/observability/node'
 import { plugin as wsPlugin } from 'crossws/server'
@@ -123,6 +123,7 @@ async function bootstrap() {
   await botRegistry.start()
 
   const app = configureServer(logger, flags, config)
+  const stopEmbeddingCatchUp = startEmbeddingCatchUp({ db: getDB(), logger, since: process.env.TG_SEARCH_EMBEDDING_CATCH_UP_SINCE })
 
   const port = process.env.PORT ? Number(process.env.PORT) : 3000
   const hostname = process.env.HOST || '0.0.0.0'
@@ -144,6 +145,7 @@ async function bootstrap() {
   logger.withFields({ port, hostname }).log('Server started')
 
   const shutdown = async () => {
+    stopEmbeddingCatchUp()
     logger.log('Shutting down server gracefully...')
     await botRegistry.stop()
     server.close()

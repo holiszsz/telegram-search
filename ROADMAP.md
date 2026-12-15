@@ -2,6 +2,12 @@
 
 ## Current phase
 
+The embedding backlog alert now identifies the main reason for recent
+realtime failures when a single temporary refusal accounts for more than
+half of them. Alert thresholds, deduplication and recovery criteria stay
+unchanged. See [operations](docs/OPERATIONS.md#通知策略). The Python 3.12
+and 3.14 alert test suites each passed 38 tests.
+
 IssueOps #88, phase 2 — The optional scheduled worker now backs off on a
 pre-forward HTTP 503 with `gateway_recovery_state_unknown`, then rechecks
 the account settings and pending rows. Authentication and model failures

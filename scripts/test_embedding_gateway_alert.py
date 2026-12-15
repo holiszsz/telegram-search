@@ -78,10 +78,10 @@ class AppSignalsTest(unittest.TestCase):
         pause = json.dumps({"context": CATCH_UP, "message": ALERT["PAUSED"], "fields": {"reason": ALERT["ISOLATION"]}})
         hyperlink = "\x1b]8;;file:///source\x1b\\" + RESOLVER + "\x1b]8;;\x1b\\"
         pretty = line(NOW - 1, hyperlink, ALERT["REFUSED"], "status=502 reason=unclassified_refusal")
-        conditions, total = self.check([stamp + " " + pause, pretty, failure(NOW - 0.8)])
+        conditions, failures = self.check([stamp + " " + pause, pretty, failure(NOW - 0.8)])
         self.assertEqual(conditions["gateway_isolation"], {ALERT["ISOLATION"]: 1})
         self.assertEqual(conditions["catch_up_paused"]["reason"], ALERT["ISOLATION"])
-        self.assertEqual(total, 1)
+        self.assertEqual(failures, {"http_502_unclassified_refusal": 1})
 
     def test_unreachable_counts_502_upstream_and_explicit_connection_errors(self):
         logs = [refusal(NOW - 590, 502, ALERT["UNCLASSIFIED"]), failure(NOW - 589.9),
@@ -507,6 +507,41 @@ class AlertRunTest(unittest.TestCase):
         self.assertIn("疑似 HG5090 不可达", self.stdout.getvalue())
         self.assertIn("reason=tailscale_no_reply", self.stdout.getvalue())
         self.assertNotIn("巡检失败", self.stdout.getvalue())
+
+    def backlog_notice(self, logs, sent=None):
+        self.state.write_text(json.dumps({"samples": [[NOW - 3600 + i * 300, i * 5] for i in range(12)],
+                                          "cutoff": ALERT["CATCH_UP_SINCE_MS"], "sent": sent or {}}))
+        with dry_observation(logs), redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(self.run_at(NOW, "--dry-run"), 0)
+        return output.getvalue()
+
+    def test_backlog_explains_the_majority_of_recent_realtime_failures(self):
+        for code, label in (("game_active", "游戏保护"), ("gpu_busy", "GPU 繁忙"),
+                            ("resource_low", "可用资源不足"), ("stabilizing", "等待节点稳定")):
+            with self.subTest(code=code):
+                logs = [refusal(NOW - 30, 503, code), failure(NOW - 30),
+                        refusal(NOW - 20, 429, code), failure(NOW - 20),
+                        refusal(NOW - 10, 502, ALERT["UNCLASSIFIED"]), failure(NOW - 10)]
+                message = self.backlog_notice(logs)
+                self.assertIn(f"实时向量生成失败主要与{label}有关", message)
+                self.assertIn("待补算 130 条", message)
+                self.assertNotIn("重试", message)
+
+    def test_backlog_keeps_generic_advice_without_a_clear_realtime_majority(self):
+        game = refusal(NOW - 2, 503, "game_active")
+        for logs in ([game, failure(NOW - 2), failure(NOW - 1)],
+                     [game, refusal(NOW - 2, 503, "gpu_busy"), failure(NOW - 2)],
+                     [refusal(NOW - 2, 502, "game_active"), failure(NOW - 2)],
+                     [refusal(NOW - 601, 503, "game_active"), failure(NOW - 2)],
+                     [line(NOW - 2, CATCH_UP, ALERT["BACKED_OFF"], "reason=game_active"), failure(NOW - 2)]):
+            self.assertIn("补算积压上涨，请检查向量生成", self.backlog_notice(logs))
+
+    def test_backlog_context_does_not_override_faults_or_repeat_notices(self):
+        logs = [refusal(NOW - 2, 503, "resource_low"), failure(NOW - 2)]
+        self.assertEqual(self.backlog_notice(logs, {"backlog_growing": NOW - 300}), "")
+        message = self.backlog_notice(logs + [refusal(NOW - 1, 503, ALERT["ISOLATION"])])
+        self.assertIn("网关处于恢复隔离", message)
+        self.assertNotIn("可用资源不足", message)
 
     def test_dry_run_reads_backlog_history_and_never_updates_it(self):
         self.state.write_text(json.dumps({"samples": [[NOW - 3600 + i * 300, i * 5] for i in range(12)],

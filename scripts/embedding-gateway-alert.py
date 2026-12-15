@@ -33,6 +33,12 @@ UPSTREAM = "embedding_upstream_unavailable"
 UNCLASSIFIED = "unclassified_refusal"
 UNREACHABLE_REASONS = ("http_502_unclassified_refusal", UPSTREAM, "connection_error")
 PAUSE_REASONS = (ISOLATION, "embedding_model_digest_mismatch", "gateway_auth_refused", "gateway_request_refused")
+DELAY_REASONS = {
+    "game_active": "游戏保护",
+    "gpu_busy": "GPU 繁忙",
+    "resource_low": "可用资源不足",
+    "stabilizing": "等待节点稳定",
+}
 STATES = {
     "gateway_isolation": "网关恢复隔离",
     "catch_up_paused": "追赶暂停",
@@ -143,6 +149,8 @@ def failure_reason(reason, status):
         return "http_502_unclassified_refusal"
     if reason == UPSTREAM:
         return UPSTREAM
+    if status in ("429", "503") and reason in DELAY_REASONS:
+        return reason
     return "other_refusal"
 
 
@@ -221,7 +229,7 @@ def app_conditions(state, now):
         "gateway_isolation": {ISOLATION: isolation} if isolation else {},
         "catch_up_paused": {"count": 1, "reason": pause} if pause else {},
         "hg5090_unreachable": unreachable,
-    }, total
+    }, failures
 
 
 def backlog(cutoff):
@@ -263,7 +271,8 @@ def observe(state, args, now):
     conditions = dict.fromkeys(STATES)
     total = None
     try:
-        app, total = app_conditions(state, now)
+        app, failures = app_conditions(state, now)
+        total = failures.total()
         conditions.update(app, app_check={})
     except AlertError as error:
         conditions["app_check"] = {"reason": str(error)}
@@ -277,6 +286,11 @@ def observe(state, args, now):
         samples.append([now, count])
         conditions["db_check"] = {}
         conditions["backlog_growing"] = backlog_condition(samples, total, args.backlog_threshold)
+        if conditions["backlog_growing"]:
+            # Count failures, not retries. Unmatched failures still count against a majority.
+            code, hits = failures.most_common(1)[0]
+            if code in DELAY_REASONS and hits * 2 > total:
+                conditions["backlog_growing"]["delay"] = DELAY_REASONS[code]
     except AlertError as error:
         conditions["db_check"] = {"reason": str(error)}
     state.update(samples=samples, cutoff=args.catch_up_since_ms)
@@ -456,7 +470,8 @@ def incident_notice(conditions, state, now):
         else:
             parts.append(f"后台补算暂停，请检查配置后重启应用（{reason}）")
     if "backlog_growing" in active and not (paused or blocked):
-        parts.append("补算积压上涨，请检查向量生成")
+        delay = conditions["backlog_growing"].get("delay")
+        parts.append(f"补算积压上涨。近 10 分钟，实时向量生成失败主要与{delay}有关" if delay else "补算积压上涨，请检查向量生成")
     if not conditions["db_check"]:
         parts.append(f"待补算 {state['samples'][-1][1]} 条")
     yield active, now, prefix + action + " · " + "。".join(parts) + "。"
